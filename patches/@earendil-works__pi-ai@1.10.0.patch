@@ -85,14 +85,20 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff5
              return id;
          return id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
      };
-@@ -239,5 +244,5 @@ export function convertMessages(model, context) {
+@@ -232,3 +237,5 @@ export function convertMessages(model, context) {
+             const isSameProviderAndModel = msg.provider === model.provider && msg.model === model.id;
++            const signed = isSameProviderAndModel && msg.content.some((part) =>
++                isValidThoughtSignature(part.textSignature ?? part.thinkingSignature ?? part.thoughtSignature));
+             for (const block of msg.content) {
+                 if (block.type === "text") {
+@@ -239,5 +246,5 @@ export function convertMessages(model, context) {
                      // turns with a thought-only STOP (empty completion, no tool call).
 -                    if ((!block.text || block.text.trim() === "") && !thoughtSignature)
-+                    if (!block.text && !thoughtSignature)
++                    if ((!block.text || (!signed && block.text.trim() === "")) && !thoughtSignature)
                          continue;
                      parts.push({
                          text: sanitizeSurrogates(block.text),
-@@ -274,7 +279,7 @@ export function convertMessages(model, context) {
+@@ -274,7 +281,7 @@ export function convertMessages(model, context) {
                          functionCall: {
                              name: block.name,
                              args: block.arguments ?? {},
@@ -101,7 +107,7 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff5
                          },
                          ...(thoughtSignature && { thoughtSignature }),
                      };
-@@ -309,7 +314,7 @@ export function convertMessages(model, context) {
+@@ -309,7 +316,7 @@ export function convertMessages(model, context) {
                      data: imageBlock.data,
                  },
              }));
@@ -110,6 +116,38 @@ index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff5
              const functionResponsePart = {
                  functionResponse: {
                      name: msg.toolName,
+diff --git a/dist/api/pi-messages.js b/dist/api/pi-messages.js
+--- a/dist/api/pi-messages.js
++++ b/dist/api/pi-messages.js
+@@ -239,3 +239,21 @@
+ }
++function projectGeminiHistory(message) {
++    if (message.role !== "assistant" || (message.api !== "google-generative-ai" && message.api !== "google-vertex"))
++        return message;
++    if (!message.content.some((part) => part.type === "thinking" || "textSignature" in part || "thinkingSignature" in part || "thoughtSignature" in part))
++        return message;
++    const content = [];
++    for (const block of message.content) {
++        if (block.type === "thinking" || (block.type === "text" && !block.text))
++            continue;
++        const { textSignature, thinkingSignature, thoughtSignature, ...part } = block;
++        const last = content.at(-1);
++        if (part.type === "text" && last?.type === "text")
++            last.text += part.text;
++        else
++            content.push(part);
++    }
++    return content.length ? { ...message, content } : [];
++}
+ export const stream = (model, context, options) => {
+     const eventStream = new AssistantMessageEventStream();
+@@ -253,5 +271,5 @@ export const stream = (model, context, options) => {
+             let payload = {
+                 model: model.id,
+-                context,
++                context: { ...context, messages: context.messages.flatMap(projectGeminiHistory) },
+                 options: {
+                     temperature: options?.temperature,
 diff --git a/dist/api/transform-messages.js b/dist/api/transform-messages.js
 --- a/dist/api/transform-messages.js
 +++ b/dist/api/transform-messages.js
