@@ -1,3 +1,4 @@
+import { isGeminiApi } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import { normalizeContentBlockSafe, normalizeContentBlocksSafe } from "@cohub/core/content/normalize";
 import { logger } from "./logger.js";
@@ -92,6 +93,7 @@ type ToolExecution = {
   input: Record<string, unknown>;
   resultContent?: string | ContentBlock[];
   isError: boolean;
+  thoughtSignature?: string;
   toolUseMeta?: Record<string, unknown>;
   toolResultMeta?: Record<string, unknown>;
 };
@@ -146,6 +148,7 @@ const normalizeToolExecutions = (
         input: (block.type === "toolCall" ? block.arguments : block.input) as Record<string, unknown> ?? existing?.input ?? {},
         resultContent: existing?.resultContent,
         isError: existing?.isError ?? false,
+        thoughtSignature: typeof block.thoughtSignature === "string" ? block.thoughtSignature : undefined,
         toolUseMeta: (block._meta as Record<string, unknown> | undefined) ?? existing?.toolUseMeta,
       });
       continue;
@@ -186,6 +189,7 @@ const emitToolUseBlock = (
     id: execution.id,
     name: execution.name,
     input: execution.input,
+    ...(execution.thoughtSignature ? { thoughtSignature: execution.thoughtSignature } : {}),
     ...(execution.toolUseMeta ? { _meta: execution.toolUseMeta } : {}),
   });
   emittedToolUses.add(execution.id);
@@ -222,9 +226,11 @@ export function normalizeAssistantTurn(
     const block = item as Record<string, unknown>;
 
     if (block.type === "text" && typeof block.text === "string") {
+      const signature = block.textSignature ?? block.thoughtSignature;
       blocks.push({
         type: "text",
         text: block.text,
+        ...(isGeminiApi(assistantMessage.api) && typeof signature === "string" && signature ? { thoughtSignature: signature } : {}),
         ...(block._meta && typeof block._meta === "object" ? { _meta: block._meta as Record<string, unknown> } : {}),
       });
       continue;

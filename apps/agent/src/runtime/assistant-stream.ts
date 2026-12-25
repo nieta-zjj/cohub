@@ -2,7 +2,7 @@ import type { AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type Api, type AssistantMessageEvent, type AssistantMessageEventStream, type Context, type Model, type SimpleStreamOptions, type TranscriptContext, toToolDeclaration, type AssistantMessage } from "@earendil-works/pi-ai";
 import { context } from "@opentelemetry/api";
 import { sumStatsUsage, type ChatSampling } from "@cohub/protocol/model";
-import type { PromptCacheControl } from "@cohub/protocol";
+import { isGeminiApi, type PromptCacheControl } from "@cohub/protocol";
 import { cacheRetentionFor, promptCachePayloadHook, stableUuid } from "@cohub/model-runtime/prompt-cache";
 import type { Usage } from "@cohub/protocol/core";
 import { createRequestMetric, persistRequestMetric } from "../metrics.js";
@@ -259,6 +259,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
               })
             : streamHeaders,
         };
+        const credential = isGeminiApi(model.api) ? runtime.modelRegistry.find(model.provider, model.id)?.credential : undefined;
         const receipt = createRequestMetric(model.provider, model.id);
         if (prepared.calls.length) receipt.imageToText = {
           calls: prepared.calls.length,
@@ -281,7 +282,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           receipt.omitted = shouldOmit(message);
           if (receipt.firstTokenMs != null) receipt.outputDurationMs = Math.max(0, receipt.durationMs - receipt.firstTokenMs);
           const record = message as unknown as Record<string, unknown>;
-          record.meta = { ...((record.meta as Record<string, unknown>) ?? {}), llmTiming: receipt };
+          record.meta = { ...((record.meta as Record<string, unknown>) ?? {}), llmTiming: receipt, ...(credential ? { credential } : {}) };
           await persistRequestMetric(toolCtx?.turnId, receipt);
         };
         let stream: ReturnType<typeof streamSimpleWithModels>;

@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { IMAGE_URL_MIME_TYPE, imageUrlContent, type ContentBlock } from "@cohub/protocol/core";
-import { readSystemPrompt, SYSTEM_PROMPT_MESSAGE_KIND, systemPromptContextText } from "@cohub/protocol";
+import { isGeminiApi, readSystemPrompt, SYSTEM_PROMPT_MESSAGE_KIND, systemPromptContextText } from "@cohub/protocol";
 import { logger } from "../logger.js";
 import { OMITTED_IMAGE_TEXT } from "./compaction-policy.js";
 import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX } from "./agent-messages.js";
@@ -213,14 +213,22 @@ function toLlmToolResultMessage(message: AgentMessage): AgentMessage {
 
 function toChatAssistantMessage(message: AgentMessage, previous: unknown): { message: Record<string, unknown>; merge: boolean } | null {
   const record = message as unknown as Record<string, unknown>;
-  const text = Array.isArray(record.content)
-    ? record.content.filter((block) => Boolean(block && typeof block === "object" && (block as Record<string, unknown>).type === "text" && String((block as Record<string, unknown>).text ?? "").trim()))
-    : [];
+  if (!Array.isArray(record.content)) return null;
+  const signed = (value: Record<string, unknown>) => isGeminiApi(value.api) && Array.isArray(value.content)
+    && value.content.some((block) => block?.textSignature || block?.thinkingSignature);
+  const gemini = signed(record);
+  const text = record.content.filter((block) => {
+    if (!block || typeof block !== "object") return false;
+    if (gemini && block.type === "thinking") return !block.redacted && !!block.thinkingSignature;
+    if (block.type !== "text" || typeof block.text !== "string") return false;
+    return gemini ? block.text.length > 0 || !!block.textSignature : !!block.text.trim();
+  });
   if (text.length === 0) return null;
   const stopReason = record.stopReason === "toolUse" ? "stop" : record.stopReason;
   const prior = previous && typeof previous === "object" ? previous as Record<string, unknown> : null;
   const settled = (value: Record<string, unknown>) => value.stopReason !== "error" && value.stopReason !== "aborted";
-  if (prior?.role === "assistant" && Array.isArray(prior.content) && settled(prior) && settled(record)) {
+  // Merging would assign the latest model and credential to earlier signatures.
+  if (!gemini && prior?.role === "assistant" && !signed(prior) && Array.isArray(prior.content) && settled(prior) && settled(record)) {
     return { message: { ...record, content: [...prior.content, ...text], stopReason }, merge: true };
   }
   return { message: { ...record, content: text, stopReason }, merge: false };

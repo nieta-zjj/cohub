@@ -20,9 +20,22 @@ export const isPromptCacheControl = (value: unknown): value is PromptCacheContro
     && (ttl === undefined || PROMPT_CACHE_TTLS.some((candidate) => candidate === ttl));
 };
 
+/** Copy the complete assistant message unchanged when continuing a Gemini conversation. */
+export type CompletionGeminiSource = {
+  api: "google-generative-ai" | "google-vertex";
+  provider: string;
+  model: string;
+  /** Opaque replay scope, independent of prompt caching. */
+  scope: string;
+};
+
+export const isGeminiApi = (api: unknown): api is CompletionGeminiSource["api"] =>
+  api === "google-generative-ai" || api === "google-vertex";
+
 /** Raw completion message. Reuses session ContentBlock content shape. */
 export type CompletionMessage = {
   role: CompletionMessageRole;
+  geminiSource?: CompletionGeminiSource;
   content: ContentBlock[];
   clearAt?: SystemMessageClearAt;
   cacheControl?: PromptCacheControl;
@@ -34,6 +47,7 @@ export type CompletionImageInput =
 
 export type CompletionMessageInput = {
   role: CompletionMessageRole;
+  geminiSource?: CompletionGeminiSource;
   content: string | Array<ContentBlock | CompletionImageInput>;
   /** System messages only. */
   clearAt?: SystemMessageClearAt | null;
@@ -58,6 +72,8 @@ export type CreateSpaceCompletionInput = {
   thinkingLevel?: ModelThinkingLevel | null;
   /** As OpenAI's `prompt_cache_key`. Defaults to one per user and conversation. */
   promptCacheKey?: string | null;
+  /** Stable conversation ID for Gemini replay within this user and Space. */
+  sessionId?: string | null;
   cacheControl?: PromptCacheControl | null;
   /** When true, respond with SSE. Default false (JSON). */
   stream?: boolean | null;
@@ -67,6 +83,7 @@ export type CompletionUsage = Usage;
 
 export type CompletionAssistantMessage = {
   role: "assistant";
+  geminiSource?: CompletionGeminiSource;
   content: ContentBlock[];
   stopReason: "stop" | "length" | "error" | "aborted";
   errorMessage?: string | null;

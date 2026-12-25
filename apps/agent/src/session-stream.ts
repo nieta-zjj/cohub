@@ -7,7 +7,7 @@ import { logger } from "./logger.js";
 import { closeOpenCalls } from "./turn-resume.js";
 import type { CohubModel } from "./runtime/model-registry.js";
 import { getCurrentToolExecutionContext } from "./tool-context.js";
-import type { AgentTurnAbortEvent } from "@cohub/protocol";
+import { isGeminiApi, type AgentTurnAbortEvent } from "@cohub/protocol";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
   createAssistantStreamState,
@@ -245,7 +245,7 @@ export function resolvePersistedAssistantContent(handle: SessionHandle, message:
     return rawContent;
   }
   if (handle.streamState.content.length > 0) {
-    return mergeFinalAssistantContentWithStreamOrder(rawContent, handle.streamState.content);
+    return mergeFinalAssistantContentWithStreamOrder(rawContent, handle.streamState.content, isGeminiApi(message.api));
   }
   return rawContent;
 }

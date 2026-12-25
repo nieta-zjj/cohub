@@ -1,5 +1,6 @@
 import type { ContentBlock } from "../core/content.js";
 import { imageBlockToPi } from "../core/image.js";
+import { isGeminiApi } from "../model/completion.js";
 import { isSystemPromptMessage } from "../model/chat.js";
 import type { RuntimeContextMessage } from "./index.js";
 
@@ -98,24 +99,34 @@ export function contextToPiMessages(messages: RuntimeContextMessage[], options: 
       if (projected.length) result.push({ role: "user", content: projected, timestamp, meta });
       continue;
     }
+    const api = typeof message.meta?.nativeApi === "string" ? message.meta.nativeApi : options.resolveApi?.({ provider: message.provider ?? null, model: message.model ?? null }) ?? "history";
+    const gemini = isGeminiApi(api);
     const calls = new Map(message.content.flatMap((block) => block.type === "tool_use" ? [[block.id, block.name] as const] : []));
     const content = message.content.flatMap((block): Record<string, unknown>[] => {
       if (block.type === "tool_result") return [];
-      if (block.type === "tool_use") return [{ type: "toolCall", id: block.id, name: block.name, arguments: block.input }];
+      if (block.type === "tool_use") return [{
+        type: "toolCall", id: block.id, name: block.name, arguments: block.input,
+        ...(gemini && block.thoughtSignature ? { thoughtSignature: block.thoughtSignature } : {}),
+      }];
+      if (gemini && block.type === "text" && block.thoughtSignature) return [{ type: "text", text: block.text, textSignature: block.thoughtSignature }];
       const projected = projectBlock(block, false);
       return projected ? [projected] : [];
     });
     if (content.length) result.push({
-      role: "assistant", content,
-      api: typeof message.meta?.nativeApi === "string" ? message.meta.nativeApi : options.resolveApi?.({ provider: message.provider ?? null, model: message.model ?? null }) ?? "history",
+      role: "assistant", content, api,
       provider: message.provider ?? options.fallbackProvider ?? "history",
       model: message.model ?? "history", usage: { ...createEmptyUsage(), ...message.usage },
       stopReason: message.stopReason === "tool_use" ? "toolUse" : message.stopReason ?? (calls.size ? "toolUse" : "stop"),
       ...(message.errorMessage ? { errorMessage: message.errorMessage } : {}),
-      timestamp, meta,
+      timestamp, meta: gemini && !message.meta?.credential ? { ...meta, credential: "unknown" } : meta,
     });
-    for (const block of message.content) {
-      if (block.type !== "tool_result") continue;
+    const results = message.content.filter((block) => block.type === "tool_result");
+    // Parallel Gemini responses follow call order, regardless of completion order.
+    if (gemini && calls.size > 1) {
+      const order = new Map([...calls.keys()].map((id, index) => [id, index]));
+      results.sort((a, b) => (order.get(a.tool_use_id) ?? calls.size) - (order.get(b.tool_use_id) ?? calls.size));
+    }
+    for (const block of results) {
       if (!calls.has(block.tool_use_id)) continue;
       result.push({
         role: "toolResult", toolCallId: block.tool_use_id, toolName: calls.get(block.tool_use_id) ?? "tool",
