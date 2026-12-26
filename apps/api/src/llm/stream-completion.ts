@@ -166,7 +166,7 @@ export function toCompletionAssistantMessage(message: AssistantMessage, target?:
   return {
     role: "assistant",
     content,
-    ...(gemini && content.some(hasGeminiHistory) ? { geminiSource: target } : {}),
+    ...(gemini && stopReason !== "error" && stopReason !== "aborted" && content.some(hasGeminiHistory) ? { geminiSource: target } : {}),
     stopReason,
     ...(message.errorMessage ? { errorMessage: message.errorMessage } : {}),
   };
